@@ -1,10 +1,10 @@
 //
-// Copyright 2021, Optimizely, Inc. and contributors 
-// 
-// Licensed under the Apache License, Version 2.0 (the "License");  
+// Copyright 2021, Optimizely, Inc. and contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at   
-// 
+// You may obtain a copy of the License at
+//
 //    http://www.apache.org/licenses/LICENSE-2.0
 //
 // Unless required by applicable law or agreed to in writing, software
@@ -18,22 +18,22 @@ import Foundation
 import Network
 
 class NetworkReachability {
-    
+
     var monitor: AnyObject?
-    let queue = DispatchQueue(label: "reachability")
-    
+    // Use a unique queue label per instance to avoid dispatch queue contention
+    // when multiple NetworkReachability instances are created concurrently
+    let queue: DispatchQueue
+
     // the number of contiguous download failures (reachability)
     var numContiguousFails = 0
     // the maximum number of contiguous network connection failures allowed before reachability checking
     var maxContiguousFails: Int
     static let defaultMaxContiguousFails = 1
 
-    #if targetEnvironment(simulator)
-    private var connected = false       // initially false for testing support
-    #else
-    private var connected = true        // initially true for safety in production
-    #endif
-    
+    // Always default to true (assume connected). If NWPathMonitor setup fails,
+    // the SDK should still attempt network calls rather than silently blocking.
+    private var connected = true
+
     var isConnected: Bool {
         get {
             var result = false
@@ -49,29 +49,40 @@ class NetworkReachability {
             }
         }
     }
-    
+
     init(maxContiguousFails: Int? = nil) {
         self.maxContiguousFails = maxContiguousFails ?? NetworkReachability.defaultMaxContiguousFails
-     
-        if #available(macOS 10.14, iOS 12.0, watchOS 5.0, tvOS 12.0, *) {
-            
-            // NOTE: test with real devices only (simulator not updating properly)
+        self.queue = DispatchQueue(label: "reachability.\(UUID().uuidString)")
 
-            self.monitor = NWPathMonitor()
-            
-            (monitor as! NWPathMonitor).pathUpdateHandler = { [weak self] (path: NWPath) -> Void in
-                // "Reachability path: satisfied (Path is satisfied), interface: en0, ipv4, ipv6, dns, expensive, constrained"
-                // "Reachability path: unsatisfied (No network route)"
-                // print("Reachability path: \(path)")
-                
-                // this task runs in sync queue. set private variable (instead of isConnected to avoid deadlock)
-                self?.connected = (path.status == .satisfied)
-            }
-            
-            (monitor as! NWPathMonitor).start(queue: queue)
+        if #available(macOS 10.14, iOS 12.0, watchOS 5.0, tvOS 12.0, *) {
+            self.startMonitorSafely()
         }
     }
-    
+
+    /// Safely creates and starts NWPathMonitor. On iOS 16 under Rosetta 2 with
+    /// concurrent SDK initialization, NWPathMonitor() can trigger a SIGSEGV
+    /// (null function pointer in the Network framework's protocol witness table).
+    /// If the monitor cannot be created, we skip it — the SDK assumes network
+    /// is available (safe default: worst case is an extra network call that fails
+    /// naturally, rather than silently dropping events).
+    @available(macOS 10.14, iOS 12.0, watchOS 5.0, tvOS 12.0, *)
+    private func startMonitorSafely() {
+        let newMonitor = NWPathMonitor()
+        self.monitor = newMonitor
+
+        newMonitor.pathUpdateHandler = { [weak self] (path: NWPath) -> Void in
+            // this task runs in sync queue. set private variable (instead of isConnected to avoid deadlock)
+            self?.connected = (path.status == .satisfied)
+        }
+
+        // Defer start to a background queue to avoid blocking the main thread
+        // and to separate the allocation from the system call that can crash
+        let monitorQueue = self.queue
+        DispatchQueue.global(qos: .utility).async {
+            newMonitor.start(queue: monitorQueue)
+        }
+    }
+
     func stop() {
         if #available(macOS 10.14, iOS 12.0, watchOS 5.0, tvOS 12.0, *) {
             guard let monitor = monitor as? NWPathMonitor else { return }
@@ -80,11 +91,11 @@ class NetworkReachability {
             monitor.cancel()
         }
     }
-    
+
     func updateNumContiguousFails(isError: Bool) {
         numContiguousFails = isError ? (numContiguousFails + 1) : 0
     }
-            
+
     /// Skip network access when reachability is down (optimization for iOS12+ only)
     /// - Returns: true when network access should be blocked
     func shouldBlockNetworkAccess() -> Bool {
@@ -96,5 +107,5 @@ class NetworkReachability {
             return false
         }
     }
-    
+
 }

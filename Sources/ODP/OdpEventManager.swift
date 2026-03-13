@@ -26,7 +26,9 @@ open class OdpEventManager {
     let queueLock: DispatchQueue
     let eventQueue: DataStoreQueueStackImpl<OdpEvent>
 
-    let reachability = NetworkReachability(maxContiguousFails: 1)
+    // Lazy to defer NWPathMonitor creation until first use,
+    // avoiding crashes during concurrent SDK initialization on iOS 16
+    lazy var reachability = NetworkReachability(maxContiguousFails: 1)
     let logger = OPTLoggerFactory.getLogger()
     
     // sync group used to ensure that the flushEvents is synchronous for close()

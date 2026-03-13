@@ -50,8 +50,9 @@ open class DefaultEventDispatcher: BackgroundingCallbacks, OPTEventDispatcher {
     // timer as a atomic property.
     var timer = AtomicProperty<Timer>()
     
-    // network reachability
-    let reachability = NetworkReachability(maxContiguousFails: 1)
+    // network reachability — lazy to defer NWPathMonitor creation until first use,
+    // avoiding crashes during concurrent SDK initialization on iOS 16
+    lazy var reachability = NetworkReachability(maxContiguousFails: 1)
 
     // sync group used to ensure that the flushEvents is synchronous for close()
     let notify = DispatchGroup()

@@ -37,8 +37,9 @@ open class DefaultDatafileHandler: OPTDatafileHandler {
     // and our download queue to speed things up.
     let downloadQueue = DispatchQueue(label: "DefaultDatafileHandlerQueue")
     
-    // network reachability
-    let reachability = NetworkReachability(maxContiguousFails: 1)
+    // network reachability — lazy to defer NWPathMonitor creation until first use,
+    // avoiding crashes during concurrent SDK initialization on iOS 16
+    lazy var reachability = NetworkReachability(maxContiguousFails: 1)
 
     public required init() {}
     
